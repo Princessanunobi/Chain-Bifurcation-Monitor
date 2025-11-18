@@ -1,0 +1,440 @@
+# Blockchain Fork Detection System
+
+A comprehensive Clarity smart contract for detecting, tracking, and managing blockchain forks on the Stacks blockchain.
+
+## Overview
+
+This smart contract provides a decentralized system for authorized validators to report and track blockchain forks, vote on preferred chains, and resolve fork conflicts. It maintains detailed records of fork events, chain extensions, and validator consensus.
+
+## Features
+
+- **Fork Detection & Reporting**: Authorized validators can report detected forks with parent and fork block hashes
+- **Chain Extension Tracking**: Monitor the growth and work accumulation of competing chains
+- **Validator Voting System**: Democratic voting mechanism for chain preference
+- **Fork Resolution**: Automated resolution of forks based on validator consensus
+- **Access Control**: Role-based permissions for validators and contract owner
+- **Overflow Protection**: Safe arithmetic operations to prevent integer overflow
+- **Hash Validation**: Ensures all block hashes are valid and non-empty
+
+## Contract Architecture
+### Data Structures
+
+#### Fork Record
+```clarity
+{
+    fork-height: uint,           // Block height where fork occurred
+    parent-hash: (buff 32),      // Hash of parent block
+    fork-hash-a: (buff 32),      // Hash of first fork chain
+    fork-hash-b: (buff 32),      // Hash of second fork chain
+    detected-at: uint,           // Block height when detected
+    status: uint,                // Fork status (ACTIVE/RESOLVED/ORPHANED)
+    winning-chain: (optional (buff 32)),  // Winning chain hash if resolved
+    reporter: principal          // Validator who reported the fork
+}
+```
+
+#### Chain Extension
+```clarity
+{
+    current-height: uint,        // Latest block height on this chain
+    total-work: uint,            // Cumulative work/difficulty
+    last-updated: uint           // Last update timestamp
+}
+```
+
+## Constants
+
+### Status Types
+- `STATUS_ACTIVE (u1)` - Fork is currently active
+- `STATUS_RESOLVED (u2)` - Fork has been resolved
+- `STATUS_ORPHANED (u3)` - Fork has been marked as orphaned
+
+### Error Codes
+- `ERR_UNAUTHORIZED (u100)` - Caller lacks required permissions
+- `ERR_FORK_NOT_FOUND (u101)` - Fork ID doesn't exist
+- `ERR_INVALID_HEIGHT (u102)` - Invalid block height
+- `ERR_FORK_ALREADY_EXISTS (u103)` - Fork already recorded
+- `ERR_INVALID_HASH (u104)` - Invalid or empty hash
+- `ERR_CHAIN_NOT_FOUND (u105)` - Chain extension not found
+- `ERR_ALREADY_RESOLVED (u106)` - Fork already resolved
+- `ERR_INVALID_DEPTH (u107)` - Invalid depth parameter
+- `ERR_INVALID_VALIDATOR (u108)` - Invalid validator principal
+- `ERR_INVALID_WORK (u109)` - Invalid work value
+- `ERR_OVERFLOW (u110)` - Integer overflow detected
+
+## Public Functions
+### Administrative Functions
+
+#### `initialize()`
+Initialize the contract and set the contract owner as the first validator.
+
+**Access**: Contract Owner only
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection initialize)
+```
+
+---
+
+#### `add-validator(validator: principal)`
+Add a new authorized validator to the system.
+
+**Parameters**:
+- `validator` - Principal address to authorize
+
+**Access**: Contract Owner only
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection add-validator 'SP2J6ZY48GV1EZ5V2V5RB9MP66SW86PYKKNRV9EJ7)
+```
+
+---
+
+#### `remove-validator(validator: principal)`
+Remove validator authorization from a principal.
+
+**Parameters**:
+- `validator` - Principal address to remove
+
+**Access**: Contract Owner only
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection remove-validator 'SP2J6ZY48GV1EZ5V2V5RB9MP66SW86PYKKNRV9EJ7)
+```
+
+---
+
+### Fork Management Functions
+
+#### `report-fork(fork-height, parent-hash, fork-hash-a, fork-hash-b)`
+Report a newly detected blockchain fork.
+
+**Parameters**:
+- `fork-height` (uint) - Block height where fork occurred
+- `parent-hash` (buff 32) - Hash of the parent block
+- `fork-hash-a` (buff 32) - Hash of first fork chain
+- `fork-hash-b` (buff 32) - Hash of second fork chain
+
+**Access**: Authorized Validators only
+
+**Returns**: `(ok uint)` - Returns the new fork ID
+
+**Validations**:
+- Fork height must be <= current block height
+- Both fork hashes must be different
+- All hashes must be non-empty
+- Caller must be authorized validator
+
+```clarity
+(contract-call? .fork-detection report-fork 
+    u1000 
+    0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef
+    0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890
+    0x567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234)
+```
+
+---
+
+#### `update-chain-extension(fork-id, chain-hash, new-height, additional-work)`
+Update the extension progress of a chain after a fork.
+
+**Parameters**:
+- `fork-id` (uint) - ID of the fork
+- `chain-hash` (buff 32) - Hash of the chain being updated
+- `new-height` (uint) - New block height of the chain
+- `additional-work` (uint) - Additional work/difficulty added
+
+**Access**: Authorized Validators only
+
+**Returns**: `(ok bool)`
+
+**Validations**:
+- Fork must be active
+- Chain must exist for the fork
+- New height must be greater than current height
+- Includes overflow protection for work accumulation
+
+```clarity
+(contract-call? .fork-detection update-chain-extension 
+    u1 
+    0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890
+    u1005 
+    u100)
+```
+
+---
+
+#### `vote-for-chain(fork-id, preferred-chain)`
+Vote for the preferred chain in a fork.
+
+**Parameters**:
+- `fork-id` (uint) - ID of the fork
+- `preferred-chain` (buff 32) - Hash of preferred chain
+
+**Access**: Authorized Validators only
+
+**Returns**: `(ok bool)`
+
+**Validations**:
+- Fork must be active
+- Preferred chain must be one of the fork chains
+- Hash must be valid and non-empty
+
+```clarity
+(contract-call? .fork-detection vote-for-chain 
+    u1 
+    0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890)
+```
+
+---
+
+#### `resolve-fork(fork-id, winning-chain)`
+Resolve a fork by declaring the winning chain.
+
+**Parameters**:
+- `fork-id` (uint) - ID of the fork
+- `winning-chain` (buff 32) - Hash of the winning chain
+
+**Access**: Authorized Validators only
+
+**Returns**: `(ok bool)`
+
+**Validations**:
+- Fork must be active (not already resolved)
+- Winning chain must be one of the fork chains
+- Minimum confirmations must have passed
+- Hash must be valid
+
+```clarity
+(contract-call? .fork-detection resolve-fork 
+    u1 
+    0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890)
+```
+
+---
+
+#### `mark-fork-orphaned(fork-id)`
+Mark a fork as orphaned (no longer relevant).
+
+**Parameters**:
+- `fork-id` (uint) - ID of the fork
+
+**Access**: Contract Owner only
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection mark-fork-orphaned u1)
+```
+
+---
+
+### Configuration Functions
+
+#### `update-max-fork-depth(new-depth)`
+Update the maximum fork depth tracked by the system.
+
+**Parameters**:
+- `new-depth` (uint) - New maximum depth (must be > 0)
+
+**Access**: Contract Owner only
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection update-max-fork-depth u200)
+```
+
+---
+
+#### `update-min-confirmations(new-confirmations)`
+Update the minimum confirmations required before resolving a fork.
+
+**Parameters**:
+- `new-confirmations` (uint) - New minimum confirmations (must be > 0)
+
+**Access**: Contract Owner only
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection update-min-confirmations u10)
+```
+
+---
+
+## Read-Only Functions
+
+### `get-fork(fork-id)`
+Retrieve complete fork information.
+
+**Returns**: `(ok (optional fork-data))`
+
+```clarity
+(contract-call? .fork-detection get-fork u1)
+```
+
+---
+
+### `get-chain-extension(fork-id, chain-hash)`
+Get chain extension details for a specific fork and chain.
+
+**Returns**: `(ok (optional chain-extension-data))`
+
+```clarity
+(contract-call? .fork-detection get-chain-extension 
+    u1 
+    0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890)
+```
+
+---
+
+### `get-validator-vote(fork-id, voter)`
+Get a validator's vote for a specific fork.
+
+**Returns**: `(ok (optional vote-data))`
+
+```clarity
+(contract-call? .fork-detection get-validator-vote u1 'SP2J6ZY48GV1EZ5V2V5RB9MP66SW86PYKKNRV9EJ7)
+```
+
+---
+
+### `check-validator(validator)`
+Check if a principal is an authorized validator.
+
+**Returns**: `(ok bool)`
+
+```clarity
+(contract-call? .fork-detection check-validator 'SP2J6ZY48GV1EZ5V2V5RB9MP66SW86PYKKNRV9EJ7)
+```
+
+---
+
+### `get-fork-count()`
+Get the total number of forks reported.
+
+**Returns**: `(ok uint)`
+
+```clarity
+(contract-call? .fork-detection get-fork-count)
+```
+
+---
+
+### `get-config()`
+Get current contract configuration.
+
+**Returns**: 
+```clarity
+(ok {
+    max-fork-depth: uint,
+    min-confirmations: uint,
+    current-height: uint
+})
+```
+
+```clarity
+(contract-call? .fork-detection get-config)
+```
+
+---
+
+### `get-fork-status(fork-id)`
+Get the status of a specific fork.
+
+**Returns**: `(ok uint)` or `ERR_FORK_NOT_FOUND`
+
+```clarity
+(contract-call? .fork-detection get-fork-status u1)
+```
+
+---
+
+### `is-fork-resolved(fork-id)`
+Check if a fork has been resolved.
+
+**Returns**: `(ok bool)` or `ERR_FORK_NOT_FOUND`
+
+```clarity
+(contract-call? .fork-detection is-fork-resolved u1)
+```
+
+---
+
+### `get-validator-report(validator, fork-id)`
+Get a validator's initial report for a specific fork.
+
+**Returns**: `(ok (optional report-data))`
+
+```clarity
+(contract-call? .fork-detection get-validator-report 
+    'SP2J6ZY48GV1EZ5V2V5RB9MP66SW86PYKKNRV9EJ7 
+    u1)
+```
+
+---
+
+## Usage Workflow
+
+### 1. Setup Phase
+```clarity
+;; Initialize the contract
+(contract-call? .fork-detection initialize)
+
+;; Add validators
+(contract-call? .fork-detection add-validator 'VALIDATOR_ADDRESS_1)
+(contract-call? .fork-detection add-validator 'VALIDATOR_ADDRESS_2)
+```
+
+### 2. Fork Detection
+```clarity
+;; Validator detects and reports a fork
+(contract-call? .fork-detection report-fork 
+    u1000                    ;; fork height
+    0x[parent-hash]          ;; parent block hash
+    0x[fork-hash-a]          ;; first chain hash
+    0x[fork-hash-b])         ;; second chain hash
+```
+
+### 3. Chain Monitoring
+```clarity
+;; Update chain extensions as blocks are added
+(contract-call? .fork-detection update-chain-extension 
+    u1                       ;; fork ID
+    0x[chain-hash]           ;; chain being updated
+    u1005                    ;; new height
+    u100)                    ;; additional work
+```
+
+### 4. Validator Voting
+```clarity
+;; Validators vote for preferred chain
+(contract-call? .fork-detection vote-for-chain 
+    u1                       ;; fork ID
+    0x[preferred-chain])     ;; preferred chain hash
+```
+
+### 5. Fork Resolution
+```clarity
+;; After minimum confirmations, resolve the fork
+(contract-call? .fork-detection resolve-fork 
+    u1                       ;; fork ID
+    0x[winning-chain])       ;; winning chain hash
+```
+
+## Security Features
+
+1. **Role-Based Access Control**: Only authorized validators can report forks and vote
+2. **Input Validation**: All inputs are validated before processing
+3. **Hash Verification**: Ensures all block hashes are valid and non-empty
+4. **Overflow Protection**: Safe arithmetic operations prevent integer overflow
+5. **Principal Validation**: Prevents invalid or malicious principal addresses
+6. **Status Checks**: Prevents double-resolution of forks
+7. **Height Validation**: Ensures logical consistency of block heights
